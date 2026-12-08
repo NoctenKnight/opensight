@@ -196,6 +196,10 @@ npm test
 - **DOCX / RTF / PPTX / ODP**: Built-in on macOS (`textutil` / `qlmanage`); requires LibreOffice (`soffice`) on Linux/Windows
 - **Godot Projects (`project.godot`)**: Godot `4.x` (`Godot.app`, `godot4`/`godot`, or `Godot.exe`)
 
+## Contact
+
+Questions, feedback, or collaborations: [contact@kartikchandra.com](mailto:contact@kartikchandra.com)
+
 ## License
 
 [MIT](LICENSE)
