@@ -1,0 +1,27 @@
+{
+  "name": "opensight",
+  "version": "1.0.0",
+  "description": "One interface through which an AI agent can visually inspect whatever it is creating.",
+  "type": "module",
+  "bin": {
+    "opensight": "./bin/opensight.mjs"
+  },
+  "scripts": {
+    "test": "node tests/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "ai-agent",
+    "skill",
+    "visual-inspection",
+    "screenshots",
+    "3d",
+    "video",
+    "games",
+    "presentations",
+    "documents"
+  ],
+  "license": "MIT"
+}

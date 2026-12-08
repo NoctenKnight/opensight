@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Opensight Sample Game</title>
+<style>body { margin: 0; background: #000; display: grid; place-items: center; height: 100vh; }</style>
+</head>
+<body>
+<canvas id="game" width="800" height="450"></canvas>
+<script>
+  const c = document.getElementById('game');
+  const ctx = c.getContext('2d');
+  let x = 80, y = 225, score = 0;
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'ArrowRight') x += 40;
+    if (e.code === 'Space') { y -= 40; score += 10; }
+  });
+  function loop() {
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(x, y, 48, 48);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '20px sans-serif';
+    ctx.fillText('Score: ' + score, 20, 36);
+    requestAnimationFrame(loop);
+  }
+  loop();
+</script>
+</body>
+</html>

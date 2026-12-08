@@ -1,0 +1,5 @@
+.DS_Store
+.opensight/
+.showcase/
+node_modules/
+*.log

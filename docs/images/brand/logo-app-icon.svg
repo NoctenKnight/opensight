@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Opensight</title><rect width="256" height="256" rx="57.6" fill="#18181B"/><g transform="translate(22.21 22.21) scale(1.653)" fill="#ffffff">
+  
+  <path fill="#ffffff" d="M16 44V24c0-4.4 3.6-8 8-8h20v12H28v16H16zm68-28h20c4.4 0 8 3.6 8 8v20h-12V28H84V16zM28 84v16h16v12H24c-4.4 0-8-3.6-8-8V84h12zm72 16V84h12v20c0 4.4-3.6 8-8 8H84v-12h16z"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M64 36c-20 0-35.5 13-40 28 4.5 15 20 28 40 28s35.5-13 40-28c-4.5-15-20-28-40-28zm0 44a16 16 0 1 1 0-32 16 16 0 0 1 0 32z"/>
+  <circle fill="#ffffff" cx="64" cy="64" r="9"/>
+</g></svg>

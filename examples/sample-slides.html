@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Opensight Sample Deck</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0b1120; color: #f8fafc; }
+  .slide { display: none; width: 100vw; height: 100vh; box-sizing: border-box; padding: 80px; }
+  .slide.active { display: flex; flex-direction: column; justify-content: center; }
+  h1 { font-size: 56px; color: #38bdf8; margin: 0 0 16px; }
+  p { font-size: 28px; color: #cbd5e1; }
+</style>
+</head>
+<body>
+  <section class="slide active" data-slide="1"><h1>Slide 1: Opensight</h1><p>One interface for agentic visual inspection.</p></section>
+  <section class="slide" data-slide="2"><h1>Slide 2: Closed Loop</h1><p>Render, capture, inspect, fix, re-check.</p></section>
+  <section class="slide" data-slide="3"><h1>Slide 3: All Modalities</h1><p>Web, Games, Video, Images, 3D, Docs, Slides.</p></section>
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    let idx = 0;
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' && idx + 1 < slides.length) {
+        slides[idx].classList.remove('active');
+        idx++;
+        slides[idx].classList.add('active');
+      }
+    });
+  </script>
+</body>
+</html>

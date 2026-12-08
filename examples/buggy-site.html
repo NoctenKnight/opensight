@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Buggy UI Test</title>
+<style>
+  body { margin: 0; padding: 24px; background: #ffffff; font-family: sans-serif; }
+  .clipped { width: 90px; overflow: hidden; white-space: nowrap; border: 1px solid #ccc; }
+  .low-contrast { color: #d8d8d8; background: #ffffff; font-size: 14px; }
+  .btn-a { position: absolute; left: 40px; top: 140px; width: 120px; height: 40px; }
+  .btn-b { position: absolute; left: 90px; top: 155px; width: 120px; height: 40px; }
+  .offscreen { position: absolute; left: 1380px; top: 220px; width: 140px; }
+</style>
+</head>
+<body>
+  <p class="clipped">This sentence is way too long for a 90px box</p>
+  <p class="low-contrast">Hard to read low contrast text</p>
+  <button class="btn-a">Save</button>
+  <button class="btn-b">Cancel</button>
+  <div class="offscreen"><span>Cut off</span></div>
+</body>
+</html>

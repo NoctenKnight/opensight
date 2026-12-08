@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Multi-Button First Screen</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 48px; background: #0f172a; color: #f8fafc; }
+  button { padding: 10px 16px; margin-right: 10px; border-radius: 8px; border: 0; cursor: pointer; font-weight: 600; }
+  .primary { background: #38bdf8; color: #0f172a; }
+  .secondary { background: #334155; color: #f8fafc; }
+  #modal { display: none; margin-top: 24px; padding: 20px; background: #1e293b; border-radius: 12px; }
+</style>
+</head>
+<body>
+  <div id="home">
+    <h1>Welcome</h1>
+    <button class="primary" onclick="document.getElementById('home').innerHTML='<h2>Dashboard Loaded</h2>'">Open App</button>
+    <button class="secondary" onclick="document.getElementById('modal').style.display='block'">Show Info</button>
+    <button class="secondary" onclick="void 0">No-op Button</button>
+    <div id="modal"><h3>Info Modal</h3><p>Details revealed here.</p></div>
+  </div>
+</body>
+</html>

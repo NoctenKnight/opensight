@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Opensight 3D Model Viewer</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #14171f; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; padding: 10px 14px;
+      background: rgba(20, 23, 31, 0.82); border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 8px; font-size: 12px; line-height: 1.5; pointer-events: none;
+    }
+    #controls {
+      position: fixed; bottom: 12px; left: 12px; display: flex; gap: 6px;
+    }
+    button {
+      background: rgba(30, 35, 48, 0.9); color: #e6edf3; border: 1px solid rgba(255,255,255,0.18);
+      padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+    }
+    button:hover { background: rgba(56, 66, 90, 0.95); }
+  </style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="hud">Loading model...</div>
+  <div id="controls">
+    <button onclick="window.__setView('iso')">Iso</button>
+    <button onclick="window.__setView('front')">Front</button>
+    <button onclick="window.__setView('back')">Back</button>
+    <button onclick="window.__setView('left')">Left</button>
+    <button onclick="window.__setView('right')">Right</button>
+    <button onclick="window.__setView('top')">Top</button>
+    <button onclick="window.__toggleWireframe()">Wireframe</button>
+  </div>
+  <script>
+    const canvas = document.getElementById('gl');
+    const hud = document.getElementById('hud');
+    const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: true });
+    if (!gl) {
+      hud.textContent = 'WebGL2 not available';
+      throw new Error('WebGL2 not available');
+    }
+
+    const vsSrc = `#version 300 es
+      in vec3 aPos;
+      in vec3 aNorm;
+      uniform mat4 uMVP;
+      uniform mat4 uModel;
+      out vec3 vNorm;
+      out vec3 vPos;
+      void main() {
+        vec4 world = uModel * vec4(aPos, 1.0);
+        vPos = world.xyz;
+        vNorm = mat3(uModel) * aNorm;
+        gl_Position = uMVP * vec4(aPos, 1.0);
+      }`;
+
+    const fsSrc = `#version 300 es
+      precision highp float;
+      in vec3 vNorm;
+      in vec3 vPos;
+      uniform vec3 uCamPos;
+      uniform vec3 uColor;
+      uniform float uWire;
+      out vec4 outColor;
+      void main() {
+        if (uWire > 0.5) {
+          outColor = vec4(0.35, 0.85, 1.0, 1.0);
+          return;
+        }
+        vec3 N = normalize(vNorm);
+        vec3 L1 = normalize(vec3(0.6, 0.9, 0.7));
+        vec3 L2 = normalize(vec3(-0.7, -0.3, -0.5));
+        vec3 V = normalize(uCamPos - vPos);
+        vec3 H = normalize(L1 + V);
+        float diff1 = max(dot(N, L1), 0.0);
+        float diff2 = max(dot(N, L2), 0.0) * 0.35;
+        float hemi = 0.25 + 0.15 * N.y;
+        float spec = pow(max(dot(N, H), 0.0), 32.0) * 0.28;
+        vec3 col = uColor * (hemi + diff1 * 0.75 + diff2) + vec3(spec);
+        outColor = vec4(col, 1.0);
+      }`;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const locPos = gl.getAttribLocation(prog, 'aPos');
+    const locNorm = gl.getAttribLocation(prog, 'aNorm');
+    const uMVP = gl.getUniformLocation(prog, 'uMVP');
+    const uModel = gl.getUniformLocation(prog, 'uModel');
+    const uCamPos = gl.getUniformLocation(prog, 'uCamPos');
+    const uColor = gl.getUniformLocation(prog, 'uColor');
+    const uWire = gl.getUniformLocation(prog, 'uWire');
+
+    function mat4Mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+        }
+      }
+      return o;
+    }
+    function perspective(fov, aspect, near, far) {
+      const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+      return new Float32Array([
+        f/aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far+near)*nf, -1,
+        0, 0, 2*far*near*nf, 0
+      ]);
+    }
+    function lookAt(eye, center, up) {
+      let zx = eye[0]-center[0], zy = eye[1]-center[1], zz = eye[2]-center[2];
+      let len = Math.hypot(zx, zy, zz) || 1; zx/=len; zy/=len; zz/=len;
+      let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+      len = Math.hypot(xx, xy, xz) || 1; xx/=len; xy/=len; xz/=len;
+      let yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+      return new Float32Array([
+        xx, yx, zx, 0,
+        xy, yy, zy, 0,
+        xz, yz, zz, 0,
+        -(xx*eye[0]+xy*eye[1]+xz*eye[2]),
+        -(yx*eye[0]+yy*eye[1]+yz*eye[2]),
+        -(zx*eye[0]+zy*eye[1]+zz*eye[2]),
+        1
+      ]);
+    }
+
+    function computeNormals(positions) {
+      const normals = new Float32Array(positions.length);
+      for (let i = 0; i < positions.length; i += 9) {
+        const ax = positions[i], ay = positions[i+1], az = positions[i+2];
+        const bx = positions[i+3], by = positions[i+4], bz = positions[i+5];
+        const cx = positions[i+6], cy = positions[i+7], cz = positions[i+8];
+        const ux = bx-ax, uy = by-ay, uz = bz-az;
+        const vx = cx-ax, vy = cy-ay, vz = cz-az;
+        let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx/=l; ny/=l; nz/=l;
+        for (let k = 0; k < 3; k++) {
+          normals[i+k*3] = nx; normals[i+k*3+1] = ny; normals[i+k*3+2] = nz;
+        }
+      }
+      return normals;
+    }
+
+    function parseOBJ(text) {
+      const verts = [];
+      const out = [];
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line || line.startsWith('#')) continue;
+        const parts = line.split(/\s+/);
+        if (parts[0] === 'v') {
+          verts.push([parseFloat(parts[1]), parseFloat(parts[2]), parseFloat(parts[3])]);
+        } else if (parts[0] === 'f') {
+          const idx = parts.slice(1).map((tok) => {
+            const v = parseInt(tok.split('/')[0], 10);
+            return v < 0 ? verts.length + v : v - 1;
+          });
+          for (let i = 1; i + 1 < idx.length; i++) {
+            const a = verts[idx[0]], b = verts[idx[i]], c = verts[idx[i+1]];
+            if (a && b && c) out.push(...a, ...b, ...c);
+          }
+        }
+      }
+      const pos = new Float32Array(out);
+      return { positions: pos, normals: computeNormals(pos) };
+    }
+
+    function parseSTL(buf) {
+      const dv = new DataView(buf);
+      const triCount = dv.getUint32(80, true);
+      if (84 + triCount * 50 === buf.byteLength) {
+        const pos = new Float32Array(triCount * 9);
+        let off = 84;
+        for (let i = 0; i < triCount; i++) {
+          off += 12; // skip normal
+          for (let v = 0; v < 9; v++) {
+            pos[i*9 + v] = dv.getFloat32(off, true);
+            off += 4;
+          }
+          off += 2;
+        }
+        return { positions: pos, normals: computeNormals(pos) };
+      }
+      const text = new TextDecoder().decode(buf);
+      const out = [];
+      const re = /vertex\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)\s+([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)/g;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        out.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
+      }
+      const pos = new Float32Array(out);
+      return { positions: pos, normals: computeNormals(pos) };
+    }
+
+    function parsePLY(buf) {
+      const text = new TextDecoder().decode(buf);
+      const lines = text.split(/\r?\n/);
+      let vCount = 0, fCount = 0, headerEnd = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i].trim();
+        if (l.startsWith('element vertex')) vCount = parseInt(l.split(/\s+/)[2], 10);
+        if (l.startsWith('element face')) fCount = parseInt(l.split(/\s+/)[2], 10);
+        if (l === 'end_header') { headerEnd = i + 1; break; }
+      }
+      const verts = [];
+      for (let i = 0; i < vCount; i++) {
+        const p = lines[headerEnd + i].trim().split(/\s+/);
+        verts.push([parseFloat(p[0]), parseFloat(p[1]), parseFloat(p[2])]);
+      }
+      const out = [];
+      for (let i = 0; i < fCount; i++) {
+        const p = lines[headerEnd + vCount + i].trim().split(/\s+/).map(Number);
+        const n = p[0];
+        for (let k = 1; k + 1 < n; k++) {
+          const a = verts[p[1]], b = verts[p[1+k]], c = verts[p[1+k+1]];
+          if (a && b && c) out.push(...a, ...b, ...c);
+        }
+      }
+      const pos = new Float32Array(out);
+      return { positions: pos, normals: computeNormals(pos) };
+    }
+
+    function parseGLB(buf) {
+      const dv = new DataView(buf);
+      if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Invalid GLB magic');
+      let off = 12, json = null, bin = null;
+      while (off < buf.byteLength) {
+        const len = dv.getUint32(off, true);
+        const type = dv.getUint32(off + 4, true);
+        const slice = buf.slice(off + 8, off + 8 + len);
+        if (type === 0x4E4F534A) json = JSON.parse(new TextDecoder().decode(slice));
+        else if (type === 0x004E4942) bin = slice;
+        off += 8 + len;
+      }
+      const readAccessor = (idx) => {
+        const acc = json.accessors[idx];
+        const bv = json.bufferViews[acc.bufferView];
+        const byteOff = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+        const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type];
+        if (acc.componentType === 5126) return new Float32Array(bin, byteOff, acc.count * comps);
+        if (acc.componentType === 5123) return new Uint16Array(bin, byteOff, acc.count * comps);
+        if (acc.componentType === 5125) return new Uint32Array(bin, byteOff, acc.count * comps);
+        return null;
+      };
+      const out = [];
+      for (const mesh of json.meshes || []) {
+        for (const prim of mesh.primitives || []) {
+          const pos = readAccessor(prim.attributes.POSITION);
+          if (!pos) continue;
+          const idx = prim.indices !== undefined ? readAccessor(prim.indices) : null;
+          if (idx) {
+            for (let i = 0; i < idx.length; i++) {
+              const vi = idx[i] * 3;
+              out.push(pos[vi], pos[vi+1], pos[vi+2]);
+            }
+          } else {
+            for (let i = 0; i < pos.length; i++) out.push(pos[i]);
+          }
+        }
+      }
+      const posArr = new Float32Array(out);
+      return { positions: posArr, normals: computeNormals(posArr) };
+    }
+
+    let meshData = null;
+    let vao = null;
+    let vertexCount = 0;
+    let bounds = { min: [0,0,0], max: [0,0,0], center: [0,0,0], radius: 1 };
+    let yaw = 0.7, pitch = 0.45, dist = 3.0, wireframe = false;
+
+    function normalizeMesh(positions) {
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (let i = 0; i < positions.length; i += 3) {
+        const x = positions[i], y = positions[i+1], z = positions[i+2];
+        if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z;
+      }
+      const cx = (minX+maxX)/2, cy = (minY+maxY)/2, cz = (minZ+maxZ)/2;
+      const sx = maxX-minX, sy = maxY-minY, sz = maxZ-minZ;
+      const scale = Math.max(sx, sy, sz) || 1;
+      for (let i = 0; i < positions.length; i += 3) {
+        positions[i] = (positions[i] - cx) / scale * 2;
+        positions[i+1] = (positions[i+1] - cy) / scale * 2;
+        positions[i+2] = (positions[i+2] - cz) / scale * 2;
+      }
+      bounds = {
+        min: [minX, minY, minZ],
+        max: [maxX, maxY, maxZ],
+        size: [sx, sy, sz],
+        center: [cx, cy, cz],
+      };
+    }
+
+    function render() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth * dpr, h = canvas.clientHeight * dpr;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w; canvas.height = h;
+      }
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0.08, 0.09, 0.12, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      if (!vao) return;
+      const eye = [
+        dist * Math.cos(pitch) * Math.sin(yaw),
+        dist * Math.sin(pitch),
+        dist * Math.cos(pitch) * Math.cos(yaw),
+      ];
+      const proj = perspective(Math.PI / 4, w / Math.max(1, h), 0.05, 100);
+      const view = lookAt(eye, [0, 0, 0], [0, 1, 0]);
+      const model = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+      const mvp = mat4Mul(proj, mat4Mul(view, model));
+
+      gl.bindVertexArray(vao);
+      gl.uniformMatrix4fv(uMVP, false, mvp);
+      gl.uniformMatrix4fv(uModel, false, model);
+      gl.uniform3fv(uCamPos, eye);
+      gl.uniform3fv(uColor, [0.58, 0.72, 0.92]);
+      gl.uniform1f(uWire, wireframe ? 1.0 : 0.0);
+      gl.drawArrays(wireframe ? gl.LINES : gl.TRIANGLES, 0, vertexCount);
+    }
+
+    window.__setView = (name) => {
+      const views = {
+        iso: [0.7, 0.45],
+        front: [0, 0.05],
+        back: [Math.PI, 0.05],
+        left: [-Math.PI/2, 0.05],
+        right: [Math.PI/2, 0.05],
+        top: [0, 1.52],
+      };
+      if (views[name]) {
+        yaw = views[name][0];
+        pitch = views[name][1];
+        render();
+      }
+    };
+    window.__toggleWireframe = () => { wireframe = !wireframe; render(); };
+
+    let dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('mousedown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      yaw -= (e.clientX - lastX) * 0.01;
+      pitch = Math.max(-1.55, Math.min(1.55, pitch + (e.clientY - lastY) * 0.01));
+      lastX = e.clientX; lastY = e.clientY;
+      render();
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      dist = Math.max(1.2, Math.min(12, dist + e.deltaY * 0.003));
+      render();
+    }, { passive: false });
+
+    (async () => {
+      const params = new URLSearchParams(location.search);
+      const modelUrl = params.get('model') || '/model';
+      const ext = (params.get('ext') || '.obj').toLowerCase();
+      const resp = await fetch(modelUrl);
+      const buf = await resp.arrayBuffer();
+      if (ext === '.obj') meshData = parseOBJ(new TextDecoder().decode(buf));
+      else if (ext === '.stl') meshData = parseSTL(buf);
+      else if (ext === '.ply') meshData = parsePLY(buf);
+      else if (ext === '.glb') meshData = parseGLB(buf);
+      else throw new Error('Unsupported 3D format in built-in viewer: ' + ext);
+
+      normalizeMesh(meshData.positions);
+      vertexCount = meshData.positions.length / 3;
+
+      vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+
+      const pBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, pBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, meshData.positions, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(locPos);
+      gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, 0, 0);
+
+      const nBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, meshData.normals, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(locNorm);
+      gl.vertexAttribPointer(locNorm, 3, gl.FLOAT, false, 0, 0);
+
+      window.__modelStats = {
+        triangles: Math.floor(vertexCount / 3),
+        vertices: vertexCount,
+        bounds,
+      };
+      hud.innerHTML = `<b>Opensight 3D Viewer</b><br/>Triangles: ${window.__modelStats.triangles.toLocaleString()}<br/>Size: ${bounds.size.map(v => v.toFixed(2)).join(' × ')}`;
+      render();
+      window.__modelReady = true;
+    })().catch((err) => {
+      hud.textContent = 'Error: ' + err.message;
+      window.__modelError = err.message;
+    });
+  </script>
+</body>
+</html>
