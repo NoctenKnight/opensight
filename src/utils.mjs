@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -102,7 +102,22 @@ export function saveRunResult(ctx, result) {
   return payload;
 }
 
+function findOnPath(names) {
+  const cmd = process.platform === 'win32' ? 'where' : 'which';
+  for (const name of names) {
+    try {
+      const out = execFileSync(cmd, [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (first && fileExists(first)) return first;
+    } catch {
+      // not on PATH
+    }
+  }
+  return null;
+}
+
 export function findChromeBinary() {
+  const localAppData = process.env.LOCALAPPDATA || '';
   const candidates = [
     process.env.OPENSIGHT_CHROME,
     process.env.CHROME_PATH,
@@ -113,15 +128,21 @@ export function findChromeBinary() {
     '/usr/bin/google-chrome',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    localAppData ? path.join(localAppData, 'Google\\Chrome\\Application\\chrome.exe') : '',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   ].filter(Boolean);
 
   for (const c of candidates) {
     if (fileExists(c)) return c;
   }
-  return null;
+  return findOnPath(['google-chrome', 'chromium', 'chromium-browser', 'chrome', 'msedge']);
 }
 
 export function findGodotBinary() {
+  const localAppData = process.env.LOCALAPPDATA || '';
   const candidates = [
     process.env.OPENSIGHT_GODOT,
     '/Applications/Godot.app/Contents/MacOS/Godot',
@@ -129,12 +150,15 @@ export function findGodotBinary() {
     '/usr/local/bin/godot',
     '/opt/homebrew/bin/godot',
     '/usr/bin/godot',
+    '/usr/bin/godot4',
+    'C:\\Program Files\\Godot\\Godot.exe',
+    localAppData ? path.join(localAppData, 'Godot\\Godot.exe') : '',
   ].filter(Boolean);
 
   for (const c of candidates) {
     if (fileExists(c)) return c;
   }
-  return null;
+  return findOnPath(['godot4', 'godot', 'Godot', 'godot.exe']);
 }
 
 export function openInDefaultApp(target) {

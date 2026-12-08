@@ -22,6 +22,32 @@ export async function ensurePdfHelper() {
   return binPath;
 }
 
+export async function renderPdfPages(pdfPath, outDir, maxPages = 12, prefix = 'page') {
+  if (process.platform === 'darwin') {
+    const helper = await ensurePdfHelper();
+    const res = await execCmd(helper, [pdfPath, outDir, String(maxPages), prefix]);
+    if (!res.ok) throw new Error(`PDF render failed: ${res.stderr}`);
+    return JSON.parse(res.stdout);
+  }
+
+  const outPrefix = path.join(outDir, prefix);
+  const ppm = await execCmd('pdftoppm', ['-png', '-r', '150', '-f', '1', '-l', String(maxPages), pdfPath, outPrefix]);
+  if (!ppm.ok) {
+    throw new Error('PDF rendering on Linux/Windows requires `pdftoppm` (poppler-utils).');
+  }
+  const files = fs
+    .readdirSync(outDir)
+    .filter((f) => f.startsWith(`${prefix}-`) && f.endsWith('.png'))
+    .sort();
+  return {
+    pageCount: files.length,
+    renderedPages: files.map((f, idx) => ({
+      page: idx + 1,
+      path: path.join(outDir, f),
+    })),
+  };
+}
+
 function escapeHtml(str) {
   return str
     .replace(/&/g, '&amp;')
@@ -67,13 +93,8 @@ export async function inspectDocument(target, ctx, opts = {}) {
   const issues = [];
   let metadata = { format: ext.replace('.', ''), bytes: fs.statSync(abs).size };
 
-  if (ext === '.pdf' && process.platform === 'darwin') {
-    const helper = await ensurePdfHelper();
-    const res = await execCmd(helper, [abs, ctx.runDir, String(maxPages), 'page']);
-    if (!res.ok) {
-      throw new Error(`PDF render failed: ${res.stderr}`);
-    }
-    const info = JSON.parse(res.stdout);
+  if (ext === '.pdf') {
+    const info = await renderPdfPages(abs, ctx.runDir, maxPages, 'page');
     metadata.pageCount = info.pageCount;
     for (const p of info.renderedPages) {
       captures.push({
@@ -86,9 +107,14 @@ export async function inspectDocument(target, ctx, opts = {}) {
     }
   } else if (ext === '.docx' || ext === '.doc' || ext === '.rtf') {
     const htmlTmp = path.join(ctx.runDir, '_doc.html');
-    const conv = await execCmd('textutil', ['-convert', 'html', '-output', htmlTmp, abs]);
-    if (!conv.ok) {
-      throw new Error(`Document conversion failed: ${conv.stderr}`);
+    if (process.platform === 'darwin') {
+      const conv = await execCmd('textutil', ['-convert', 'html', '-output', htmlTmp, abs]);
+      if (!conv.ok) throw new Error(`Document conversion failed: ${conv.stderr}`);
+    } else {
+      const conv = await execCmd('soffice', ['--headless', '--convert-to', 'html', '--outdir', ctx.runDir, abs]);
+      if (!conv.ok) throw new Error('DOCX/RTF rendering on Linux/Windows requires LibreOffice (`soffice`).');
+      const genHtml = path.join(ctx.runDir, `${path.basename(abs, ext)}.html`);
+      if (fileExists(genHtml)) fs.renameSync(genHtml, htmlTmp);
     }
     const server = await startStaticServer(ctx.runDir);
     const browser = await CDPBrowser.launch({ headless: true, width: 1000, height: 1200 });

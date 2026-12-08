@@ -165,7 +165,9 @@ opensight watch ./my-site --open
 
 ## Tests
 
-All demo tests in [`tests/run-tests.mjs`](tests/run-tests.mjs) run against self-contained fixtures in [`examples/`](examples) with zero external or private project dependencies:
+All demo tests in [`tests/run-tests.mjs`](tests/run-tests.mjs) run against self-contained fixtures in [`examples/`](examples) with zero external or private project dependencies.
+
+**Test requirements:** Only **Node.js `>= 20`** and **Google Chrome / Chromium / Edge** (runs on macOS, Linux, and Windows — no `ffmpeg`, `Godot`, or LibreOffice needed for `npm test`).
 
 ```bash
 npm test
@@ -182,12 +184,17 @@ npm test
 | `demo-presentation` | `examples/sample-slides.html` | Slide-by-slide capture across 3 slides |
 | `demo-image` & `demo-image-compare` | Generated PNG | Full-res preview + pixel-diff comparison (`diff=0%`) |
 
-## Requirements
+## Requirements (Running Opensight)
 
+### Core (macOS, Linux, and Windows)
 - **Node.js** `>= 20` (uses built-in `WebSocket` and `fetch`)
-- **Google Chrome / Chromium** (websites, HTML5 games, SVG/image diffing, contact sheets, and WebGL2 3D rendering)
-- **macOS** built-ins (`swiftc`, `sips`, `qlmanage`, `textutil`) or `ffmpeg` / `soffice` on Linux
-- **Godot 4.x** (optional, for native `project.godot` inspection)
+- **Google Chrome / Chromium / Microsoft Edge** (websites, HTML5 games, images & pixel diffing, contact sheets, WebGL2 3D viewer, Markdown/TXT docs, HTML presentations)
+
+### Optional (Modality-Specific)
+- **Videos**: Built-in on macOS (`swiftc` + `AVFoundation`); requires `ffmpeg` + `ffprobe` on Linux/Windows
+- **PDFs**: Built-in on macOS (`swiftc` + `PDFKit`); requires `pdftoppm` (`poppler-utils`) on Linux/Windows
+- **DOCX / RTF / PPTX / ODP**: Built-in on macOS (`textutil` / `qlmanage`); requires LibreOffice (`soffice`) on Linux/Windows
+- **Godot Projects (`project.godot`)**: Godot `4.x` (`Godot.app`, `godot4`/`godot`, or `Godot.exe`)
 
 ## License
 

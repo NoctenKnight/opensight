@@ -135,6 +135,44 @@ export async function compareImagesWithBrowser(imgA, imgB, outDiffPath, outSideB
   }
 }
 
+async function inspectImageWithBrowser(imgPath, outPngPath) {
+  const server = await startStaticServer(path.dirname(imgPath), {
+    '/target': (req, res) => {
+      res.writeHead(200);
+      fs.createReadStream(imgPath).pipe(res);
+    },
+    '/probe.html': {
+      contentType: 'text/html; charset=utf-8',
+      body: `<!doctype html><html><body><script>
+        window.__probe = () => new Promise((res, rej) => {
+          const i = new Image();
+          i.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = i.naturalWidth; c.height = i.naturalHeight;
+            c.getContext('2d').drawImage(i, 0, 0);
+            res({ width: i.naturalWidth, height: i.naturalHeight, dataUrl: c.toDataURL('image/png') });
+          };
+          i.onerror = () => rej(new Error('Failed to decode image in browser'));
+          i.src = '/target';
+        });
+      </script></body></html>`,
+    },
+  });
+  const browser = await CDPBrowser.launch({ headless: true, width: 1200, height: 800 });
+  try {
+    await browser.navigate(`${server.url}/probe.html`, 200);
+    const info = await browser.evaluate('window.__probe()');
+    if (outPngPath) {
+      const b64 = info.dataUrl.replace(/^data:image\/png;base64,/, '');
+      fs.writeFileSync(outPngPath, Buffer.from(b64, 'base64'));
+    }
+    return { width: info.width, height: info.height };
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
+
 export async function inspectImage(target, ctx, opts = {}) {
   const abs = path.resolve(target);
   const ext = path.extname(abs).toLowerCase();
@@ -142,7 +180,7 @@ export async function inspectImage(target, ctx, opts = {}) {
   const captures = [];
   const issues = [];
 
-  let meta = (await getImageMetadataWithSips(abs)) || {};
+  let meta = (process.platform === 'darwin' ? await getImageMetadataWithSips(abs) : null) || {};
   meta.bytes = stat.size;
 
   const previewPath = path.join(ctx.runDir, 'preview.png');
@@ -152,17 +190,27 @@ export async function inspectImage(target, ctx, opts = {}) {
     try {
       await browser.navigate(`${server.url}/${encodeURIComponent(path.basename(abs))}`, 400);
       await browser.screenshot(previewPath, { fullPage: true });
+      if (!meta.width) {
+        const dims = await browser.evaluate('({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight })');
+        meta.width = dims.width;
+        meta.height = dims.height;
+      }
     } finally {
       await browser.close();
       await server.close();
     }
-  } else if (ext === '.png') {
-    fs.copyFileSync(abs, previewPath);
-  } else {
-    const conv = await execCmd('sips', ['-s', 'format', 'png', abs, '--out', previewPath]);
-    if (!conv.ok) {
+  } else if (process.platform === 'darwin') {
+    if (ext === '.png') {
       fs.copyFileSync(abs, previewPath);
+    } else {
+      const conv = await execCmd('sips', ['-s', 'format', 'png', abs, '--out', previewPath]);
+      if (!conv.ok) fs.copyFileSync(abs, previewPath);
     }
+  } else {
+    const probed = await inspectImageWithBrowser(abs, previewPath);
+    meta.width = meta.width || probed.width;
+    meta.height = meta.height || probed.height;
+    meta.format = ext.replace('.', '');
   }
 
   captures.push({

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CDPBrowser } from '../cdp.mjs';
 import { startStaticServer } from '../server.mjs';
-import { ensurePdfHelper } from './document.mjs';
+import { renderPdfPages } from './document.mjs';
 import { execCmd, fileExists, isDirectory, openInDefaultApp } from '../utils.mjs';
 
 export async function inspectPresentation(target, ctx, opts = {}) {
@@ -13,11 +13,8 @@ export async function inspectPresentation(target, ctx, opts = {}) {
   const issues = [];
   let metadata = { format: ext.replace('.', '') };
 
-  if (ext === '.pdf' && process.platform === 'darwin') {
-    const helper = await ensurePdfHelper();
-    const res = await execCmd(helper, [abs, ctx.runDir, String(maxSlides), 'slide']);
-    if (!res.ok) throw new Error(`Presentation PDF render failed: ${res.stderr}`);
-    const info = JSON.parse(res.stdout);
+  if (ext === '.pdf') {
+    const info = await renderPdfPages(abs, ctx.runDir, maxSlides, 'slide');
     metadata.slideCount = info.pageCount;
     for (const p of info.renderedPages) {
       captures.push({
@@ -80,21 +77,17 @@ export async function inspectPresentation(target, ctx, opts = {}) {
       await execCmd('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', ctx.runDir, abs]);
       const pdfName = path.basename(abs, ext) + '.pdf';
       const pdfPath = path.join(ctx.runDir, pdfName);
-      if (fileExists(pdfPath) && process.platform === 'darwin') {
-        const helper = await ensurePdfHelper();
-        const res = await execCmd(helper, [pdfPath, ctx.runDir, String(maxSlides), 'slide']);
-        if (res.ok) {
-          const info = JSON.parse(res.stdout);
-          metadata.slideCount = info.pageCount;
-          for (const p of info.renderedPages) {
-            captures.push({
-              label: `slide_${String(p.page).padStart(2, '0')}`,
-              path: p.path,
-              width: p.width,
-              height: p.height,
-              slide: p.page,
-            });
-          }
+      if (fileExists(pdfPath)) {
+        const info = await renderPdfPages(pdfPath, ctx.runDir, maxSlides, 'slide');
+        metadata.slideCount = info.pageCount;
+        for (const p of info.renderedPages) {
+          captures.push({
+            label: `slide_${String(p.page).padStart(2, '0')}`,
+            path: p.path,
+            width: p.width,
+            height: p.height,
+            slide: p.page,
+          });
         }
       }
     } else if (process.platform === 'darwin') {
