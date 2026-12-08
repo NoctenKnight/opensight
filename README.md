@@ -32,13 +32,13 @@ AI coding agents are normally blind after they write code, build a Godot scene, 
 
 ```mermaid
 flowchart LR
-    A[Agent creates output<br/>site · game · 3D · video · doc] --> B[Opensight detects type<br/>&amp; opens renderer]
-    B --> C[Captures rendered output<br/>&amp; builds overview.png]
-    C --> D[Runs visual + runtime audit<br/>contrast · overlaps · leaks]
-    D --> E{{Agent inspects<br/>overview.png + issues}}
-    E -- "bugs found" --> F[Agent fixes source]
-    F -- "re-render &amp; diff<br/>(--compare-last)" --> B
-    E -- "diff=0% &amp; clean" --> G[Verified]
+    A["Agent creates output"] --> B["Opensight detects type and opens renderer"]
+    B --> C["Captures output and builds overview.png"]
+    C --> D["Runs visual and runtime audit"]
+    D --> E{"Agent inspects overview.png and issues"}
+    E -- "bugs found" --> F["Agent fixes source"]
+    F -- "re-render and diff" --> B
+    E -- "clean and diff = 0%" --> G["Verified"]
 ```
 
 1. **Detect & render** — Auto-detects the modality from URLs, extensions, `package.json`, `project.godot`, or HTML markers and launches Chrome CDP, Godot `--write-movie`, macOS `AVFoundation`, `PDFKit`, or the built-in WebGL2 3D viewer.
