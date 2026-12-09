@@ -1,84 +1,83 @@
 ---
 name: opensight
 description: >-
-  One interface through which an AI agent can visually inspect whatever it is creating.
-  Use whenever you create or modify a website, game, video, image, 3D model, document,
-  or presentation and need to visually verify the rendered output, catch layout/runtime bugs,
-  compare before/after renders, and iterate until it looks right.
+  Render and visually inspect websites, Godot 4 and HTML5 games, videos, images,
+  3D models, documents, and presentations using the opensight CLI. Use when you
+  need to verify rendered visual output, catch layout or runtime bugs, or
+  compare before/after renders. Skip for trivial text-only or non-visual edits.
 ---
 
 # Opensight — Visual Feedback Loop for AI Agents
 
-Never assume what you created looks right—render it, capture it, inspect the actual pixels, fix any problems, and re-check.
+Render what you built, inspect `overview.png`, fix any issues, and verify the diff.
+If `opensight` is missing or fails to launch a renderer, run `opensight doctor`.
 
 ## Core Closed-Loop Workflow
 
 ```text
-Agent creates something
+Agent builds visual output
         |
         v
-opensight inspect <target> --json   (auto-detects type & opens visual renderer)
+opensight inspect <target> --brief --json   (auto-detects type & packs overview.png)
         |
         v
-Inspect captured PNGs (read_file / vision tool) + check report.issues
+Read overview.png + check issues & buttonResults
         |
         v
-Identify visual, layout, or runtime problems
+Fix problems in source
         |
         v
-Make corrections
-        |
-        v
-opensight inspect <target> --compare-last --json   (re-renders & diffs against previous)
+opensight inspect <target> --compare-last --brief --json   (re-render & pixel diff)
 ```
+
+**Stop condition:** Stop when `issues` is empty and `overview.png` looks right, or after **3 fix attempts** (and report any remaining issues to the user).
+**Important:** If `--compare-last` returns `diffPercent === 0` right after you edited code to fix a bug, your edit had **no visible effect**—do not treat it as a pass; investigate why the render didn't change. (`skipVision: true` only applies when you intentionally made no visual change.)
 
 ## Supported Output Types
 
 | Type | Inputs | What Opensight Captures & Checks |
 | :--- | :--- | :--- |
-| `website` | URL, `.html`, directory | Desktop (1440x900) + full-page + mobile (390x844) screenshots, horizontal overflow, broken images, JS exceptions, console/network errors |
-| `game` | HTML5/Canvas/WebGL game URL/file/dir | Gameplay keyframe sequence with scripted inputs (`--actions`), canvas detection, JS/console errors |
-| `video` | `.mp4`, `.mov`, `.webm`, `.mkv` | Metadata (resolution, duration, fps) + extracted keyframe PNGs (`--frames`, `--timestamps`) |
-| `image` | `.png`, `.jpg`, `.webp`, `.svg`, `.heic`, etc. | Full-res PNG preview, dimensions/color metadata, pixel diff & side-by-side comparison (`--compare`) |
-| `3d` | `.obj`, `.stl`, `.ply`, `.glb`, `.usdz` | Interactive WebGL2 3D viewer + 6-angle captures (`iso`, `front`, `back`, `left`, `right`, `top`), triangle/bounds stats |
+| `website` | URL, `.html`, directory | Desktop (`1440×900`), full-page, mobile (`390×844`), `--click-all` button states, layout/contrast/overlap audit, JS/network errors |
+| `game` | Godot 4 (`project.godot`), HTML5/Canvas/WebGL URL/file/dir | Gameplay keyframe sequence (`--frames`, `--every`, `--duration`), `--click-all` UI probing, `--actions` input script, JS/Godot errors |
+| `video` | `.mp4`, `.mov`, `.webm`, `.mkv` | Resolution/fps/duration metadata + keyframe extraction (`--frames`, `--every`, `--start`, `--end`, `--timestamps`), blank-frame detection |
+| `image` | `.png`, `.jpg`, `.webp`, `.svg`, `.heic`, `.tiff` | Full-res PNG preview, dimensions/color metadata, pixel diff & side-by-side comparison (`--compare`, `--compare-last`) |
+| `3d` | `.obj`, `.stl`, `.ply`, `.glb`, `.usdz` | Built-in WebGL2 viewer (`--angles iso,front,back,left,right,top`), triangle/bounds stats, `--open` orbit viewer |
 | `document` | `.pdf`, `.md`, `.docx`, `.rtf`, `.txt` | Page-by-page rendered PNG previews (`--pages`) |
-| `presentation` | `.html` (Reveal/Marp/slides), `.pdf`, `.pptx`, `.key` | Slide-by-slide PNG captures (`--slides`) |
+| `presentation` | HTML (Reveal/Marp/slides), `.pdf`, `.pptx`, `.key` | Slide-by-slide PNG captures (`--slides`) |
 
 ## Commands
 
-### 1. Inspect any output (token-efficient default)
+### 1. Inspect any output (default)
 ```bash
 opensight inspect <target> --brief --json
 ```
-- `--brief --json` returns a compact payload with `status`, `overview` (a single composite `overview.png` contact sheet combining all views/frames), and `issues` (automated visual + runtime bug findings).
-- **Read only `overview` first** (1 image instead of 3–6), and only open individual full-res captures if you need to zoom into a specific detail.
-- Override type if needed: `opensight inspect deck.pdf --type presentation --brief --json`
-
-### 2. Live Watch Mode (auto-re-inspects on save + live browser dashboard)
+Override type when needed (e.g., PDF slide deck):
 ```bash
-opensight watch <target> --open
+opensight inspect deck.pdf --type presentation --brief --json
 ```
 
-### 3. Inspect and compare against the previous iteration
+### 2. Re-inspect and diff after a fix
 ```bash
-opensight inspect index.html --compare-last --brief --json
+opensight inspect <target> --compare-last --brief --json
 ```
-If `skipVision: true` is returned (`diffPercent === 0` and no issues), you do not need to re-read the image.
 
-### 4. Type-specific options
-- **Websites (interactive)**: `opensight inspect ./site --click-all --brief --json` (clicks every visible button/tab, captures changed states, flags click-triggered errors)
-- **Games**: `opensight inspect game_dir --click-all --every 500ms --duration 3s --brief --json` or `--actions "wait:400,click:640:360,key:Space"`
+### 3. Type-specific flags (verified against CLI)
+- **Websites (interactive)**: `opensight inspect ./site --click-all --brief --json` (optional `--max-clicks 12`, `--deny "reset,archive"`).
+  > **Safety:** Only use `--click-all` on **local or test builds**—never on live production URLs where clicking buttons could trigger purchases, deletions, or logouts. Opensight blocks `--click-all` on non-localhost URLs by default unless `--allow-live-clicks` is passed.
+- **Godot 4 & HTML5 Games**:
+  - `opensight inspect ./my-godot-game --click-all --every 0.5s --duration 3s --brief --json`
+  - `opensight inspect game.html --frames 6 --actions "wait:400,click:640:360,key:Space" --brief --json`
 - **Videos**:
-  - Sample by interval (ideal for 5-min / 30fps videos): `opensight inspect render.mp4 --every 2s --brief --json`
-  - Inspect a specific window: `opensight inspect render.mp4 --start 60s --end 120s --every 2s --max-frames 40 --brief --json`
-  - Large frame counts are automatically packed into 5×5 tiled contact sheets (`overview.png`, `overview_02.png`, ...) so you inspect 25 frames per image.
-- **3D Models**: `opensight inspect mesh.glb --angles iso,front,top --json`
-- **Documents / Presentations**: `opensight inspect report.pdf --pages 10 --json`
+  - Interval sampling: `opensight inspect render.mp4 --every 2s --max-frames 60 --brief --json`
+  - Time window: `opensight inspect render.mp4 --start 60s --end 120s --every 2s --brief --json`
+  - Specific timestamps or fixed count: `--timestamps 0.5,2.0,5.5` or `--frames 8`
+- **3D Models**: `opensight inspect mesh.glb --angles iso,front,top --brief --json` (or `--open` for interactive orbit)
+- **Documents / Presentations**: `--pages 10` / `--slides 20`
+- **Live Watch Dashboard**: `opensight watch <target> --open`
 
 ## How to Act on the Output
 
-1. Run `opensight inspect <target> --json`.
-2. Check `issues` in the JSON output for runtime/layout errors (JS exceptions, broken images, horizontal overflow, 0-triangle meshes).
-3. Open each image path in `captures` using your image-viewing / file-reading tool.
-4. Visually inspect spacing, alignment, contrast, clipping, framing, and legibility.
-5. Fix any issues in the source file, then re-run `opensight inspect <target> --compare-last --json` to verify the fix.
+1. Run `opensight inspect <target> --brief --json`.
+2. Triage `issues` first—automated tags include `[clipped-text]`, `[low-contrast]`, `[overlapping-ui]`, `[offscreen-element]`, `[distorted-image]`, and `[stuck-loading]`, plus blank/frozen frames, JS/network errors, and Godot stderr leaks.
+3. Open `overview` (`overview.png`, or `overviewPages` if >25 frames) with your image-reading tool first. Only inspect individual full-res PNGs from the run directory if you need to zoom into a specific detail.
+4. Fix the root cause, re-run with `--compare-last --brief --json`, and stop once `issues` is empty and `overview.png` looks right (or after 3 attempts).

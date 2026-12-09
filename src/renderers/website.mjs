@@ -94,124 +94,142 @@ export async function inspectWebsite(target, ctx, opts = {}) {
 
     const clickResults = [];
     if (opts.clickAll) {
-      const maxClicks = Number(opts.maxClicks || 12);
-      const clickWait = Number(opts.clickWait || 350);
+      const isLiveRemote = isUrl(targetUrl) && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(targetUrl);
+      if (isLiveRemote && !opts.allowLiveClicks) {
+        issues.push(
+          `Skipped --click-all on live remote URL (${targetUrl}); --click-all is meant for local/test builds (pass --allow-live-clicks to override).`
+        );
+      } else {
+        const maxClicks = Number(opts.maxClicks || 12);
+        const clickWait = Number(opts.clickWait || 350);
+        const extraDeny = opts.deny
+          ? String(opts.deny).split(',').map((s) => s.trim()).filter(Boolean)
+          : [];
+        const denyWords = [
+          'delete', 'remove', 'logout', 'log out', 'sign out',
+          'buy', 'purchase', 'checkout', 'pay', 'subscribe',
+          'unsubscribe', 'destroy', 'wipe', 'deactivate', 'close account',
+          ...extraDeny,
+        ];
+        const denyRegexSrc = denyWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 
-      const collectButtonsScript = `(() => {
-        const els = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],a[href^="#"]'));
-        const out = [];
-        for (let i = 0; i < els.length; i++) {
-          const el = els[i];
-          const cs = getComputedStyle(el);
-          if (cs.display === 'none' || cs.visibility === 'hidden' || el.disabled) continue;
-          const r = el.getBoundingClientRect();
-          if (r.width < 2 || r.height < 2) continue;
-          const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\\s+/g, ' ').slice(0, 28);
-          if (/delete|remove|logout|sign out/i.test(label)) continue;
-          out.push({ idx: out.length, label: label || ('btn_' + out.length) });
-          if (out.length >= ${maxClicks}) break;
+        const collectButtonsScript = `(() => {
+          const denyRe = new RegExp(${JSON.stringify(denyRegexSrc)}, 'i');
+          const els = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],a[href^="#"]'));
+          const out = [];
+          for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || el.disabled) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) continue;
+            const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\\s+/g, ' ').slice(0, 28);
+            if (denyRe.test(label)) continue;
+            out.push({ idx: out.length, label: label || ('btn_' + out.length) });
+            if (out.length >= ${maxClicks}) break;
+          }
+          return out;
+        })()`;
+
+        const initialButtons = (await browser.evaluate(collectButtonsScript)) || [];
+
+        for (const btn of initialButtons) {
+          // Ensure we are back on the first screen if a previous click navigated away or hid this button
+          const canClickDirectly = await browser.evaluate(`(() => {
+            const els = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],a[href^="#"]'))
+              .filter(el => {
+                const cs = getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                return cs.display !== 'none' && cs.visibility !== 'hidden' && !el.disabled && r.width >= 2 && r.height >= 2;
+              });
+            const match = els.find(el => (el.innerText || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\\s+/g, ' ').slice(0, 28) === ${JSON.stringify(btn.label)});
+            return Boolean(match);
+          })()`);
+
+          if (!canClickDirectly) {
+            await browser.navigate(targetUrl, 300);
+            await browser.waitForStability({ maxWaitMs: 2000, settleMs: 300 });
+          }
+
+          const errBefore = browser.exceptions.length + browser.networkErrors.length;
+          const stateBefore = await browser.evaluate(`({
+            url: location.href,
+            text: (document.body?.innerText || '').trim(),
+            nodeCount: document.querySelectorAll('*').length,
+          })`);
+
+          const rect = await browser.evaluate(`(() => {
+            const els = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],a[href^="#"]'))
+              .filter(el => {
+                const cs = getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                return cs.display !== 'none' && cs.visibility !== 'hidden' && !el.disabled && r.width >= 2 && r.height >= 2;
+              });
+            const el = els.find(e => (e.innerText || e.value || e.getAttribute('aria-label') || e.id || e.tagName).trim().replace(/\\s+/g, ' ').slice(0, 28) === ${JSON.stringify(btn.label)});
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+          })()`);
+
+          if (!rect) {
+            clickResults.push({ button: btn.label, result: 'not_found', capture: null, errors: 0 });
+            continue;
+          }
+
+          await browser.click(rect.x, rect.y);
+          await new Promise((r) => setTimeout(r, clickWait));
+
+          const errAfter = browser.exceptions.length + browser.networkErrors.length;
+          const stateAfter = await browser.evaluate(`({
+            url: location.href,
+            text: (document.body?.innerText || '').trim(),
+            nodeCount: document.querySelectorAll('*').length,
+          })`);
+
+          const urlChanged = stateAfter.url !== stateBefore.url;
+          const domChanged = stateAfter.text !== stateBefore.text || stateAfter.nodeCount !== stateBefore.nodeCount;
+          const newErrors = errAfter - errBefore;
+
+          let captureLabel = null;
+          if (urlChanged || domChanged || newErrors > 0) {
+            captureLabel = `click:${btn.label}`;
+            const slug = btn.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || `btn_${btn.idx}`;
+            const shotPath = path.join(ctx.runDir, `click_${String(btn.idx + 1).padStart(2, '0')}_${slug}.png`);
+            await browser.screenshot(shotPath);
+            captures.push({ label: captureLabel, path: shotPath, width, height });
+          }
+
+          const resultKind = newErrors > 0
+            ? 'error'
+            : urlChanged
+              ? 'navigated'
+              : domChanged
+                ? 'dom_changed'
+                : 'no_visible_change';
+
+          const textSnippet = stateAfter.text
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 2)
+            .join(' | ')
+            .slice(0, 80);
+
+          clickResults.push({
+            button: btn.label,
+            result: resultKind,
+            capture: captureLabel,
+            previewText: textSnippet || undefined,
+            errors: newErrors,
+          });
+
+          if (newErrors > 0) {
+            issues.push(`Clicking "${btn.label}" triggered ${newErrors} runtime/network error(s)`);
+          }
         }
-        return out;
-      })()`;
-
-      const initialButtons = (await browser.evaluate(collectButtonsScript)) || [];
-
-      for (const btn of initialButtons) {
-        // Ensure we are back on the first screen if a previous click navigated away or hid this button
-        const canClickDirectly = await browser.evaluate(`(() => {
-          const els = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],a[href^="#"]'))
-            .filter(el => {
-              const cs = getComputedStyle(el);
-              const r = el.getBoundingClientRect();
-              return cs.display !== 'none' && cs.visibility !== 'hidden' && !el.disabled && r.width >= 2 && r.height >= 2;
-            });
-          const match = els.find(el => (el.innerText || el.value || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\\s+/g, ' ').slice(0, 28) === ${JSON.stringify(btn.label)});
-          return Boolean(match);
-        })()`);
-
-        if (!canClickDirectly) {
-          await browser.navigate(targetUrl, 300);
-          await browser.waitForStability({ maxWaitMs: 2000, settleMs: 300 });
-        }
-
-        const errBefore = browser.exceptions.length + browser.networkErrors.length;
-        const stateBefore = await browser.evaluate(`({
-          url: location.href,
-          text: (document.body?.innerText || '').trim(),
-          nodeCount: document.querySelectorAll('*').length,
-        })`);
-
-        const rect = await browser.evaluate(`(() => {
-          const els = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],[role="tab"],a[href^="#"]'))
-            .filter(el => {
-              const cs = getComputedStyle(el);
-              const r = el.getBoundingClientRect();
-              return cs.display !== 'none' && cs.visibility !== 'hidden' && !el.disabled && r.width >= 2 && r.height >= 2;
-            });
-          const el = els.find(e => (e.innerText || e.value || e.getAttribute('aria-label') || e.id || e.tagName).trim().replace(/\\s+/g, ' ').slice(0, 28) === ${JSON.stringify(btn.label)});
-          if (!el) return null;
-          el.scrollIntoView({ block: 'center', inline: 'center' });
-          const r = el.getBoundingClientRect();
-          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-        })()`);
-
-        if (!rect) {
-          clickResults.push({ button: btn.label, result: 'not_found', capture: null, errors: 0 });
-          continue;
-        }
-
-        await browser.click(rect.x, rect.y);
-        await new Promise((r) => setTimeout(r, clickWait));
-
-        const errAfter = browser.exceptions.length + browser.networkErrors.length;
-        const stateAfter = await browser.evaluate(`({
-          url: location.href,
-          text: (document.body?.innerText || '').trim(),
-          nodeCount: document.querySelectorAll('*').length,
-        })`);
-
-        const urlChanged = stateAfter.url !== stateBefore.url;
-        const domChanged = stateAfter.text !== stateBefore.text || stateAfter.nodeCount !== stateBefore.nodeCount;
-        const newErrors = errAfter - errBefore;
-
-        let captureLabel = null;
-        if (urlChanged || domChanged || newErrors > 0) {
-          captureLabel = `click:${btn.label}`;
-          const slug = btn.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || `btn_${btn.idx}`;
-          const shotPath = path.join(ctx.runDir, `click_${String(btn.idx + 1).padStart(2, '0')}_${slug}.png`);
-          await browser.screenshot(shotPath);
-          captures.push({ label: captureLabel, path: shotPath, width, height });
-        }
-
-        const resultKind = newErrors > 0
-          ? 'error'
-          : urlChanged
-            ? 'navigated'
-            : domChanged
-              ? 'dom_changed'
-              : 'no_visible_change';
-
-        const textSnippet = stateAfter.text
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 2)
-          .join(' | ')
-          .slice(0, 80);
-
-        clickResults.push({
-          button: btn.label,
-          result: resultKind,
-          capture: captureLabel,
-          previewText: textSnippet || undefined,
-          errors: newErrors,
-        });
-
-        if (newErrors > 0) {
-          issues.push(`Clicking "${btn.label}" triggered ${newErrors} runtime/network error(s)`);
-        }
+        domHealth.clickResults = clickResults;
       }
-      domHealth.clickResults = clickResults;
     }
 
     for (const exc of browser.exceptions) {

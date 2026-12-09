@@ -23,7 +23,7 @@
 AI coding agents are normally blind after they write code, build a Godot scene, generate a 3D mesh, or render a video. **Opensight** turns Antigravity, Claude Code, Codex, Cursor, OpenCode — or any agent supporting `SKILL.md` — into an agent with eyes: one command detects what you built, opens the right visual renderer, captures the actual rendered output, runs automated visual and runtime audits, and returns a single token-efficient contact sheet (`overview.png`) so the agent can spot bugs, fix them, and verify the diff.
 
 - **One skill, seven modalities** — Websites, Games (HTML5 & Godot 4), Videos, Images, 3D Models, Documents, and Presentations behind a single `opensight inspect <target>` interface.
-- **Token-efficient by default (`--brief --json`)** — Packs up to 25 captures into a single labeled 5×5 `overview.png` contact sheet (cutting vision tokens 3–25×) alongside a compact JSON summary (`status`, `overview`, `buttonResults`, `issues`, `skipVision`).
+- **Token-efficient by default (`--brief --json`)** — Packs up to 25 captures into a single labeled 5×5 `overview.png` contact sheet alongside a compact JSON summary (`status`, `overview`, `buttonResults`, `issues`, `skipVision`).
 - **Automated visual & runtime auditing** — Flags clipped text, low WCAG contrast, overlapping buttons, off-screen elements, distorted images, stuck loading spinners, blank/frozen frames, JS/network errors, and Godot engine leaks before the agent even opens the image.
 
 ---
@@ -54,7 +54,7 @@ flowchart LR
 ```bash
 npx skills add noctenknight/opensight
 # Or from a local clone:
-npx skills add ~/Desktop/opensight
+npx skills add ./opensight
 ```
 
 ### Local CLI + all agents (`install.sh` or `opensight install`)
@@ -139,7 +139,8 @@ Before an agent even inspects `overview.png`, Opensight's automated audit flags:
 # Token-efficient inspection (recommended default for AI agents)
 opensight inspect ./my-site --brief --json
 
-# Click every button on a website's first screen and map results
+# Click every button on a local/test website's first screen and map results
+# (Never use on live production URLs; blocked on remote URLs without --allow-live-clicks)
 opensight inspect ./my-site --click-all --brief --json
 
 # Test a Godot 4 project with UI button probing & interval sampling
@@ -160,6 +161,33 @@ opensight inspect ./examples/cube.obj --open
 # Live watch mode with auto-refreshing browser dashboard
 opensight watch ./my-site --open
 ```
+
+---
+
+## JSON Output & Exit Codes
+
+With `--brief --json`, Opensight prints a compact JSON object designed for AI agents:
+
+```json
+{
+  "status": "pass | warn",
+  "type": "website | game | video | image | 3d | document | presentation",
+  "overview": "/path/to/overview.png",
+  "overviewPages": ["/path/to/overview.png", "/path/to/overview_02.png"],
+  "buttonResults": [
+    { "button": "Save", "result": "dom_changed", "capture": "click:Save", "previewText": "Saved", "errors": 0 }
+  ],
+  "issues": ["[low-contrast] p.hint: Contrast 2.1:1 (< 4.5:1)"],
+  "diffPercent": 1.42,
+  "skipVision": false,
+  "summary": "Captured 4 previews; 1 issue(s) detected."
+}
+```
+
+- `overviewPages` is included only when >25 captures span multiple 5×5 sheets.
+- `buttonResults` is included when `--click-all` runs.
+- `diffPercent` and `skipVision` (`true` when `diffPercent === 0` and `issues` is empty) are included with `--compare` / `--compare-last`.
+- **Exit codes:** `0` when the inspection completes (even if `status` is `"warn"` with `issues`), `1` on invalid arguments or fatal runtime/tool errors (e.g., missing Chrome).
 
 ---
 
@@ -184,17 +212,27 @@ npm test
 | `demo-presentation` | `examples/sample-slides.html` | Slide-by-slide capture across 3 slides |
 | `demo-image` & `demo-image-compare` | Generated PNG | Full-res preview + pixel-diff comparison (`diff=0%`) |
 
-## Requirements (Running Opensight)
+## Requirements & OS Support Matrix
 
-### Core (macOS, Linux, and Windows)
-- **Node.js** `>= 20` (uses built-in `WebSocket` and `fetch`)
-- **Google Chrome / Chromium / Microsoft Edge** (websites, HTML5 games, images & pixel diffing, contact sheets, WebGL2 3D viewer, Markdown/TXT docs, HTML presentations)
+### Core (required everywhere)
+- **Node.js** `>= 20`
+- **Google Chrome / Chromium / Microsoft Edge** (for browser rendering, contact sheets, pixel diffs, and WebGL2 3D)
 
-### Optional (Modality-Specific)
-- **Videos**: Built-in on macOS (`swiftc` + `AVFoundation`); requires `ffmpeg` + `ffprobe` on Linux/Windows
-- **PDFs**: Built-in on macOS (`swiftc` + `PDFKit`); requires `pdftoppm` (`poppler-utils`) on Linux/Windows
-- **DOCX / RTF / PPTX / ODP**: Built-in on macOS (`textutil` / `qlmanage`); requires LibreOffice (`soffice`) on Linux/Windows
-- **Godot Projects (`project.godot`)**: Godot `4.x` (`Godot.app`, `godot4`/`godot`, or `Godot.exe`)
+### Modality Support by OS
+
+| Modality | macOS | Linux | Windows |
+| :--- | :--- | :--- | :--- |
+| **Websites & HTML5 Games** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
+| **3D (`.obj`, `.stl`, `.ply`, `.glb`)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
+| **3D (`.usdz`)** | Full (built-in `qlmanage`) | Not supported | Not supported |
+| **Images & Pixel Diffing** | Full (built-in `sips` + Chrome) | Needs Chrome/Edge | Needs Chrome/Edge |
+| **Videos (`.mp4`, `.mov`, `.webm`)** | Full (built-in `AVFoundation`) | Needs extra tool (`ffmpeg` + `ffprobe`) | Needs extra tool (`ffmpeg` + `ffprobe`) |
+| **Documents (`.md`, `.txt`)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
+| **Documents (`.pdf`)** | Full (built-in `PDFKit`) | Needs extra tool (`pdftoppm`) | Needs extra tool (`pdftoppm`) |
+| **Documents (`.docx`, `.rtf`)** | Full (built-in `textutil`) | Needs extra tool (LibreOffice `soffice`) | Needs extra tool (LibreOffice `soffice`) |
+| **Presentations (HTML)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
+| **Presentations (`.pptx`, `.key`, `.odp`)** | Full (`qlmanage` / `soffice`) | Needs extra tool (LibreOffice `soffice`) | Needs extra tool (LibreOffice `soffice`) |
+| **Godot 4 (`project.godot`)** | Needs extra tool (Godot 4) | Needs extra tool (Godot 4) | Needs extra tool (Godot 4) |
 
 ## Contact
 

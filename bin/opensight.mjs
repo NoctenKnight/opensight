@@ -45,8 +45,10 @@ Options:
   --end <dur>           End time offset (e.g. 60s, 2m) for video
   --duration <dur>      Capture session duration (e.g. 5s) for games
   --max-frames <n>      Max frames cap when using --every (default: 120 video / 60 game)
-  --click-all           Auto-click every visible button/tab (websites & games)
+  --click-all           Auto-click every visible button/tab (local/test builds only)
   --max-clicks <n>      Max buttons to click with --click-all (default: 12 website / 10 game)
+  --deny <csv>          Extra button labels to skip during --click-all
+  --allow-live-clicks   Allow --click-all on non-localhost URLs (use with caution)
   --timestamps <csv>    Specific video timestamps in seconds (e.g. 0,1.5,4)
   --actions <spec>      Game input script (e.g. wait:500,click:640:360,key:Space)
   --pages <n>           Max document pages to render (default: 12)
@@ -75,6 +77,8 @@ function parseArgs(argv) {
       opts.noOverview = true;
     } else if (tok === '--click-all' || tok === '--interactive') {
       opts.clickAll = true;
+    } else if (tok === '--allow-live-clicks') {
+      opts.allowLiveClicks = true;
     } else if (tok === '--open' || tok === '--live') {
       opts.open = true;
     } else if (tok === '--compare-last') {
