@@ -140,8 +140,8 @@ Before an agent even inspects `overview.png`, Opensight's automated audit flags:
 opensight inspect ./my-site --brief --json
 
 # Click every button on a local/test website's first screen and map results
-# (Never use on live production URLs; blocked on remote URLs without --allow-live-clicks)
-opensight inspect ./my-site --click-all --brief --json
+# (Blocked on non-localhost URLs by default; use --deny to skip extra labels or --allow-live-clicks to override)
+opensight inspect ./my-site --click-all --deny "archive,reset" --brief --json
 
 # Test a Godot 4 project with UI button probing & interval sampling
 opensight inspect ./my-godot-game --click-all --every 0.5s --duration 3s --brief --json
@@ -193,7 +193,7 @@ With `--brief --json`, Opensight prints a compact JSON object designed for AI ag
 
 ## Tests
 
-All demo tests in [`tests/run-tests.mjs`](tests/run-tests.mjs) run against self-contained fixtures in [`examples/`](examples) with zero external or private project dependencies.
+All demo tests in [`tests/run-tests.mjs`](tests/run-tests.mjs) run against self-contained fixtures in [`examples/`](examples) with zero external or private project dependencies. Tested and passing on **macOS** and **Linux** (and cross-platform compatible on **Windows**).
 
 **Test requirements:** Only **Node.js `>= 20`** and **Google Chrome / Chromium / Edge** (runs on macOS, Linux, and Windows — no `ffmpeg`, `Godot`, or LibreOffice needed for `npm test`).
 
@@ -225,13 +225,12 @@ npm test
 | **Websites & HTML5 Games** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
 | **3D (`.obj`, `.stl`, `.ply`, `.glb`)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
 | **3D (`.usdz`)** | Full (built-in `qlmanage`) | Not supported | Not supported |
-| **Images & Pixel Diffing** | Full (built-in `sips` + Chrome) | Needs Chrome/Edge | Needs Chrome/Edge |
-| **Videos (`.mp4`, `.mov`, `.webm`)** | Full (built-in `AVFoundation`) | Needs extra tool (`ffmpeg` + `ffprobe`) | Needs extra tool (`ffmpeg` + `ffprobe`) |
-| **Documents (`.md`, `.txt`)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
-| **Documents (`.pdf`)** | Full (built-in `PDFKit`) | Needs extra tool (`pdftoppm`) | Needs extra tool (`pdftoppm`) |
-| **Documents (`.docx`, `.rtf`)** | Full (built-in `textutil`) | Needs extra tool (LibreOffice `soffice`) | Needs extra tool (LibreOffice `soffice`) |
-| **Presentations (HTML)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
-| **Presentations (`.pptx`, `.key`, `.odp`)** | Full (`qlmanage` / `soffice`) | Needs extra tool (LibreOffice `soffice`) | Needs extra tool (LibreOffice `soffice`) |
+| **Images & Pixel Diffing** | Full (`sips` + Chrome) | Needs Chrome/Edge | Needs Chrome/Edge |
+| **Videos (`.mp4`, `.webm`, `.mov`)** | Full (`AVFoundation`) | Needs Chrome/Edge *(or `ffmpeg`)* | Needs Chrome/Edge *(or `ffmpeg`)* |
+| **Documents (`.md`, `.txt`, `.docx`, `.rtf`)** | Full (`textutil` / Chrome) | Needs Chrome/Edge | Needs Chrome/Edge |
+| **Documents (`.pdf`)** | Full (`PDFKit`) | Needs Chrome/Edge *(or `pdftoppm`)* | Needs Chrome/Edge *(or `pdftoppm`)* |
+| **Presentations (HTML, `.pptx`)** | Needs Chrome/Edge | Needs Chrome/Edge | Needs Chrome/Edge |
+| **Presentations (`.key`, `.odp`)** | Full (`qlmanage` / `soffice`) | Needs extra tool (`soffice`) | Needs extra tool (`soffice`) |
 | **Godot 4 (`project.godot`)** | Needs extra tool (Godot 4) | Needs extra tool (Godot 4) | Needs extra tool (Godot 4) |
 
 ## Contact

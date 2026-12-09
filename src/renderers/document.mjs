@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CDPBrowser } from '../cdp.mjs';
 import { startStaticServer } from '../server.mjs';
+import { readZipEntries } from '../zip.mjs';
 import { ensureDir, execCmd, fileExists, openInDefaultApp } from '../utils.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,20 +33,72 @@ export async function renderPdfPages(pdfPath, outDir, maxPages = 12, prefix = 'p
 
   const outPrefix = path.join(outDir, prefix);
   const ppm = await execCmd('pdftoppm', ['-png', '-r', '150', '-f', '1', '-l', String(maxPages), pdfPath, outPrefix]);
-  if (!ppm.ok) {
-    throw new Error('PDF rendering on Linux/Windows requires `pdftoppm` (poppler-utils).');
+  if (ppm.ok) {
+    const files = fs
+      .readdirSync(outDir)
+      .filter((f) => f.startsWith(`${prefix}-`) && f.endsWith('.png'))
+      .sort();
+    return {
+      pageCount: files.length,
+      renderedPages: files.map((f, idx) => ({
+        page: idx + 1,
+        path: path.join(outDir, f),
+      })),
+    };
   }
-  const files = fs
-    .readdirSync(outDir)
-    .filter((f) => f.startsWith(`${prefix}-`) && f.endsWith('.png'))
-    .sort();
-  return {
-    pageCount: files.length,
-    renderedPages: files.map((f, idx) => ({
-      page: idx + 1,
-      path: path.join(outDir, f),
-    })),
-  };
+
+  // Fallback: render PDF via Chrome's built-in PDF viewer
+  const server = await startStaticServer(path.dirname(pdfPath), {
+    '/doc.pdf': (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/pdf' });
+      fs.createReadStream(pdfPath).pipe(res);
+    },
+  });
+  const browser = await CDPBrowser.launch({ headless: true, width: 1100, height: 1400 });
+  try {
+    await browser.navigate(`${server.url}/doc.pdf#page=1&toolbar=0&navpanes=0`, 1000);
+    const outPath = path.join(outDir, `${prefix}_01.png`);
+    await browser.screenshot(outPath);
+    return {
+      pageCount: 1,
+      renderedPages: [{ page: 1, width: 1100, height: 1400, path: outPath }],
+    };
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
+
+function docxToHtml(docxPath) {
+  const entries = readZipEntries(docxPath);
+  const docEntry = entries.get('word/document.xml');
+  if (!docEntry) throw new Error('word/document.xml not found in DOCX');
+  const xml = docEntry().toString('utf8');
+  const paras = xml.match(/<w:p[\s\S]*?<\/w:p>/g) || [];
+  const lines = paras.map((p) => {
+    const texts = [];
+    const re = /<w:t[^>]*>([\s\S]*?)<\/w:t>/g;
+    let m;
+    while ((m = re.exec(p)) !== null) texts.push(m[1]);
+    const joined = texts.join('').trim();
+    if (!joined) return '';
+    const isHeading = /<w:pStyle\s+w:val="Heading[1-3]/i.test(p);
+    return isHeading ? `<h2>${escapeHtml(joined)}</h2>` : `<p>${escapeHtml(joined)}</p>`;
+  }).filter(Boolean);
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 48px auto; padding: 0 32px; line-height: 1.6; color: #111; background: #fff; }
+  </style></head><body>${lines.join('\n') || '<p>(Empty document)</p>'}</body></html>`;
+}
+
+function rtfToHtml(rtfPath) {
+  const raw = fs.readFileSync(rtfPath, 'utf8');
+  const text = raw
+    .replace(/\\par[d]?/g, '\n')
+    .replace(/\{\\[^{}]*\}/g, '')
+    .replace(/\\[a-z]+\d*\s?/gi, '')
+    .replace(/[{}]/g, '')
+    .trim();
+  return `<!doctype html><html><body style="font-family:system-ui,sans-serif;white-space:pre-wrap;max-width:820px;margin:48px auto;padding:0 32px;background:#fff;color:#111">${escapeHtml(text)}</body></html>`;
 }
 
 function escapeHtml(str) {
@@ -112,9 +165,16 @@ export async function inspectDocument(target, ctx, opts = {}) {
       if (!conv.ok) throw new Error(`Document conversion failed: ${conv.stderr}`);
     } else {
       const conv = await execCmd('soffice', ['--headless', '--convert-to', 'html', '--outdir', ctx.runDir, abs]);
-      if (!conv.ok) throw new Error('DOCX/RTF rendering on Linux/Windows requires LibreOffice (`soffice`).');
       const genHtml = path.join(ctx.runDir, `${path.basename(abs, ext)}.html`);
-      if (fileExists(genHtml)) fs.renameSync(genHtml, htmlTmp);
+      if (conv.ok && fileExists(genHtml)) {
+        fs.renameSync(genHtml, htmlTmp);
+      } else if (ext === '.docx') {
+        fs.writeFileSync(htmlTmp, docxToHtml(abs));
+      } else if (ext === '.rtf') {
+        fs.writeFileSync(htmlTmp, rtfToHtml(abs));
+      } else {
+        throw new Error(`Legacy ${ext} rendering on Linux/Windows requires LibreOffice (soffice).`);
+      }
     }
     const server = await startStaticServer(ctx.runDir);
     const browser = await CDPBrowser.launch({ headless: true, width: 1000, height: 1200 });
