@@ -31,7 +31,12 @@ opensight inspect <target> --compare-last --brief --json   (re-render & pixel di
 ```
 
 **Stop condition:** Stop when `issues` is empty and `overview.png` looks right, or after **3 fix attempts** (and report any remaining issues to the user).
-**Important:** If `--compare-last` returns `diffPercent === 0` right after you edited code to fix a bug, your edit had **no visible effect**—do not treat it as a pass; investigate why the render didn't change. (`skipVision: true` only applies when you intentionally made no visual change.)
+**Reading the diff:** `--compare-last` compares every capture with the previous run of the *same target* (`comparedTo`).
+- `diffs` gives the change per capture, e.g. `{"desktop_viewport": 0, "desktop_full": 12.1, "mobile_viewport": 3.4}` `diffPercent` is the largest. `null` means no counterpart in the other run (added or removed slide, frame or button) or not comparable: look at that capture yourself.
+- Your fix should change the capture that shows the bug. If that capture is `0` after your edit, the edit had **no visible effect** there: investigate, do not treat it as a pass.
+- `noBaseline: true` means there was nothing to compare with; inspect again after your next edit.
+- `skipVision: true` means every capture is unchanged and `issues` is empty. It only applies when you intentionally made no visual change.
+- Mobile is captured for the first screen only, so mobile changes further down do not show up in `diffs`.
 
 ## Supported Output Types
 
@@ -78,6 +83,6 @@ opensight inspect <target> --compare-last --brief --json
 ## How to Act on the Output
 
 1. Run `opensight inspect <target> --brief --json`.
-2. Triage `issues` first—automated tags include `[clipped-text]`, `[low-contrast]`, `[overlapping-ui]`, `[offscreen-element]`, `[distorted-image]`, and `[stuck-loading]`, plus blank/frozen frames, JS/network errors, and Godot stderr leaks.
+2. Triage `issues` first—automated tags include `[clipped-text]`, `[low-contrast]`, `[overlapping-ui]`, `[offscreen-element]`, `[distorted-image]`, and `[stuck-loading]` (prefixed `[mobile]` when found only at 390px wide), plus blank/frozen frames, JS/network errors, and Godot stderr leaks.
 3. Open `overview` (`overview.png`, or `overviewPages` if >25 frames) with your image-reading tool first. Only inspect individual full-res PNGs from the run directory if you need to zoom into a specific detail.
 4. Fix the root cause, re-run with `--compare-last --brief --json`, and stop once `issues` is empty and `overview.png` looks right (or after 3 attempts).

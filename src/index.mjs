@@ -5,7 +5,7 @@ import { createRunContext, saveRunResult } from './utils.mjs';
 import { buildOverviewAndCheckFrames } from './composite.mjs';
 import { inspectWebsite } from './renderers/website.mjs';
 import { inspectGame } from './renderers/game.mjs';
-import { inspectImage, compareImagesWithBrowser } from './renderers/image.mjs';
+import { inspectImage, compareImagePairs, compareImagesWithBrowser } from './renderers/image.mjs';
 import { inspectVideo } from './renderers/video.mjs';
 import { inspectDocument } from './renderers/document.mjs';
 import { inspectPresentation } from './renderers/presentation.mjs';
@@ -20,6 +20,18 @@ const RENDERERS = {
   presentation: inspectPresentation,
   '3d': inspect3D,
 };
+
+// label -> path, numbering repeated labels and skipping generated diff images.
+function captureMap(captures = []) {
+  const map = new Map();
+  for (const c of captures) {
+    if (c.label === 'visual_diff' || c.label === 'side_by_side') continue;
+    let key = c.label;
+    for (let n = 2; map.has(key); n++) key = `${c.label} (${n})`;
+    map.set(key, c.path);
+  }
+  return map;
+}
 
 export async function inspect(target, opts = {}) {
   const detection = detectOutputType(target, opts.type || null);
@@ -52,18 +64,45 @@ export async function inspect(target, opts = {}) {
     result.overviewPath = result.captures[0].path;
   }
 
-  // Optional --compare-last or --compare for non-image outputs (comparing primary capture)
+  // --compare diffs the primary capture against one image; --compare-last diffs every capture
+  // against the same-named capture from this target's previous run. Images do their own diff.
+  const captures = result.captures || [];
+  const previous = !opts.compare && opts.compareLast ? ctx.previousRun : null;
   if (detection.type !== 'image') {
-    const compareTarget = opts.compare || (opts.compareLast && ctx.previousRun?.captures?.[0]?.path);
-    const currentPrimary = result.captures?.[0]?.path;
-    if (compareTarget && currentPrimary && fs.existsSync(compareTarget) && fs.existsSync(currentPrimary)) {
+    const before = opts.compare
+      ? new Map([[captures[0]?.label, opts.compare]])
+      : captureMap(previous?.captures);
+    const after = captureMap(captures);
+    const labels = [...after.keys()].filter((l) => before.has(l) && fs.existsSync(before.get(l)));
+    if (labels.length) {
       const diffPath = path.join(ctx.runDir, 'diff.png');
       const sbsPath = path.join(ctx.runDir, 'side_by_side.png');
-      const cmp = await compareImagesWithBrowser(compareTarget, currentPrimary, diffPath, sbsPath);
-      result.captures.push({ label: 'visual_diff', path: diffPath });
-      result.captures.push({ label: 'side_by_side', path: sbsPath });
-      result.metadata = { ...result.metadata, comparison: cmp };
+      const results = await compareImagePairs(
+        labels.map((l) => [before.get(l), after.get(l)]),
+        diffPath,
+        sbsPath
+      );
+      // null marks captures that exist in only one run or could not be compared.
+      const allLabels = opts.compare ? labels : [...new Set([...after.keys(), ...before.keys()])];
+      const diffs = Object.fromEntries(allLabels.map((l) => [l, null]));
+      labels.forEach((l, i) => (diffs[l] = results[i].diffPercent ?? null));
+      const measured = results.filter((r) => !r.error);
+      if (measured.length) {
+        const worst = measured.reduce((w, r) => (r.diffPercent > w.diffPercent ? r : w));
+        // complete: every capture was actually compared, so a 0 means nothing changed.
+        const complete = [...after.keys()].every((l) => l in diffs) && !Object.values(diffs).includes(null);
+        result.metadata = { ...result.metadata, comparison: { ...worst, diffs, complete } };
+      }
+      if (fs.existsSync(diffPath)) {
+        captures.push({ label: 'visual_diff', path: diffPath });
+        captures.push({ label: 'side_by_side', path: sbsPath });
+      }
     }
+  }
+  const comparison = result.metadata?.comparison;
+  if (opts.compareLast && !opts.compare) {
+    if (comparison) comparison.comparedTo = previous?.runDir;
+    else result.noBaseline = true;
   }
 
   const status = result.issues.length === 0 ? 'pass' : 'warn';
@@ -74,7 +113,7 @@ export async function inspect(target, opts = {}) {
   });
 
   if (opts.brief) {
-    const diffPct = saved.metadata?.comparison?.diffPercent;
+    const { diffPercent: diffPct, diffs, comparedTo, complete = true } = saved.metadata?.comparison || {};
     const buttonResults = saved.metadata?.buttonResults || saved.metadata?.clickResults;
     return {
       status: saved.status,
@@ -84,7 +123,10 @@ export async function inspect(target, opts = {}) {
       ...(buttonResults?.length ? { buttonResults } : {}),
       issues: saved.issues,
       ...(diffPct !== undefined ? { diffPercent: diffPct } : {}),
-      ...(diffPct === 0 && saved.issues.length === 0 ? { skipVision: true } : {}),
+      ...(diffs ? { diffs } : {}),
+      ...(comparedTo ? { comparedTo } : {}),
+      ...(saved.noBaseline ? { noBaseline: true } : {}),
+      ...(diffPct === 0 && complete && saved.issues.length === 0 ? { skipVision: true } : {}),
       summary: saved.summary,
     };
   }

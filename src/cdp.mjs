@@ -125,7 +125,9 @@ export class CDPBrowser {
         'Uncaught exception';
       this.exceptions.push(desc);
     } else if (method === 'Network.responseReceived') {
-      if (params.response?.status >= 400) {
+      // Chrome requests /favicon.ico by itself; a missing one is not a page bug.
+      const isFavicon = /^https?:\/\/[^/]+\/favicon\.ico$/i.test(params.response?.url || '');
+      if (params.response?.status >= 400 && !isFavicon) {
         this.networkErrors.push({
           url: params.response.url,
           status: params.response.status,
