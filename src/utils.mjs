@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
+import { createHash } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -77,16 +78,23 @@ export function createRunContext(target, explicitOut) {
   ensureDir(runDir);
 
   const latestPath = path.join(baseDir, 'latest.json');
+  // latest.json is the last run of anything; baselines/ keeps the last run per target.
+  const baselinesDir = ensureDir(path.join(baseDir, 'baselines'));
+  const targetKey = /^https?:\/\//i.test(target) ? target : path.resolve(target);
+  const baselinePath = path.join(
+    baselinesDir,
+    `${createHash('sha256').update(targetKey).digest('hex').slice(0, 16)}.json`
+  );
   let previousRun = null;
-  if (fileExists(latestPath)) {
+  if (fileExists(baselinePath)) {
     try {
-      previousRun = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+      previousRun = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
     } catch {
       previousRun = null;
     }
   }
 
-  return { baseDir, runDir, latestPath, previousRun };
+  return { baseDir, runDir, latestPath, baselinePath, previousRun };
 }
 
 export function saveRunResult(ctx, result) {
@@ -99,6 +107,7 @@ export function saveRunResult(ctx, result) {
   };
   fs.writeFileSync(manifestPath, JSON.stringify(payload, null, 2));
   fs.writeFileSync(ctx.latestPath, JSON.stringify(payload, null, 2));
+  fs.writeFileSync(ctx.baselinePath, JSON.stringify(payload, null, 2));
   return payload;
 }
 

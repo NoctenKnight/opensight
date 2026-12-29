@@ -29,15 +29,18 @@ async function getImageMetadataWithSips(imgPath) {
 }
 
 export async function compareImagesWithBrowser(imgA, imgB, outDiffPath, outSideBySidePath) {
-  const dirA = path.dirname(path.resolve(imgA));
-  const server = await startStaticServer(dirA, {
-    '/img-a': (req, res) => {
+  const [result] = await compareImagePairs([[imgA, imgB]], outDiffPath, outSideBySidePath);
+  if (result.error) throw new Error(result.error);
+  return result;
+}
+
+// Compares [before, after] pairs in one browser; writes diff images for the most-changed pair only.
+// A pair that cannot be compared yields { error } instead of failing the others.
+export async function compareImagePairs(pairs, outDiffPath, outSideBySidePath) {
+  const server = await startStaticServer(path.dirname(path.resolve(pairs[0][0])), {
+    '/img': (req, res, url) => {
       res.writeHead(200, { 'Content-Type': 'image/png' });
-      fs.createReadStream(imgA).pipe(res);
-    },
-    '/img-b': (req, res) => {
-      res.writeHead(200, { 'Content-Type': 'image/png' });
-      fs.createReadStream(imgB).pipe(res);
+      fs.createReadStream(pairs[url.searchParams.get('pair')][url.searchParams.get('side')]).pipe(res);
     },
     '/compare.html': {
       contentType: 'text/html; charset=utf-8',
@@ -45,16 +48,21 @@ export async function compareImagesWithBrowser(imgA, imgB, outDiffPath, outSideB
         <canvas id="diff"></canvas>
         <canvas id="sbs"></canvas>
         <script>
-          window.__runCompare = async () => {
+          window.__runCompare = async (pair, withImages) => {
             const load = (src) => new Promise((res, rej) => {
               const i = new Image();
               i.onload = () => res(i);
               i.onerror = rej;
               i.src = src;
             });
-            const [a, b] = await Promise.all([load('/img-a'), load('/img-b')]);
+            const [a, b] = await Promise.all([load('/img?side=0&pair=' + pair), load('/img?side=1&pair=' + pair)]);
             const w = Math.max(a.naturalWidth, b.naturalWidth);
             const h = Math.max(a.naturalHeight, b.naturalHeight);
+            // Chrome silently returns blank canvases past these limits, which would read as "identical".
+            const scale = withImages ? 3 : 1;
+            if (w * scale > 65535 || h > 65535 || w * scale * h > 268435456) {
+              throw new Error('Capture too large to diff (' + w + 'x' + h + ')');
+            }
             const ca = document.createElement('canvas'); ca.width = w; ca.height = h;
             const cb = document.createElement('canvas'); cb.width = w; cb.height = h;
             const xa = ca.getContext('2d'); xa.drawImage(a, 0, 0);
@@ -90,6 +98,21 @@ export async function compareImagesWithBrowser(imgA, imgB, outDiffPath, outSideB
             }
             xdiff.putImageData(out, 0, 0);
 
+            const resized = a.naturalWidth !== b.naturalWidth || a.naturalHeight !== b.naturalHeight;
+            // Never round a real change down to 0.
+            const diffPercent = diffPixels || resized
+              ? Math.max(0.001, Number(((diffPixels / totalPixels) * 100).toFixed(3)))
+              : 0;
+            const metrics = {
+              widthA: a.naturalWidth,
+              heightA: a.naturalHeight,
+              widthB: b.naturalWidth,
+              heightB: b.naturalHeight,
+              diffPercent,
+              meanAbsError: Number((totalAbs / totalPixels).toFixed(3)),
+            };
+            if (!withImages) return metrics;
+
             const csbs = document.getElementById('sbs');
             csbs.width = w * 3; csbs.height = h;
             const xsbs = csbs.getContext('2d');
@@ -98,12 +121,7 @@ export async function compareImagesWithBrowser(imgA, imgB, outDiffPath, outSideB
             xsbs.drawImage(cdiff, w * 2, 0);
 
             return {
-              widthA: a.naturalWidth,
-              heightA: a.naturalHeight,
-              widthB: b.naturalWidth,
-              heightB: b.naturalHeight,
-              diffPercent: Number(((diffPixels / totalPixels) * 100).toFixed(3)),
-              meanAbsError: Number((totalAbs / totalPixels).toFixed(3)),
+              ...metrics,
               diffDataUrl: cdiff.toDataURL('image/png'),
               sbsDataUrl: csbs.toDataURL('image/png'),
             };
@@ -116,19 +134,27 @@ export async function compareImagesWithBrowser(imgA, imgB, outDiffPath, outSideB
   const browser = await CDPBrowser.launch({ headless: true, width: 1200, height: 800 });
   try {
     await browser.navigate(`${server.url}/compare.html`, 300);
-    const res = await browser.evaluate('window.__runCompare()');
+    const results = [];
+    for (let i = 0; i < pairs.length; i++) {
+      results.push(
+        await browser
+          .evaluate(`window.__runCompare(${i}, false)`)
+          .catch((err) => ({ error: err.message.split('\n')[0] }))
+      );
+    }
+    const pct = (r) => r.diffPercent ?? -1;
+    const worst = results.reduce((w, r, i) => (pct(r) > pct(results[w]) ? i : w), 0);
+    if (results[worst].error) return results;
+    const res = await browser.evaluate(`window.__runCompare(${worst}, true)`).catch((err) => {
+      if (/too large to diff/.test(err.message)) return null; // metrics fit, 3-up image does not
+      throw err;
+    });
+    if (!res) return results;
     const diffB64 = res.diffDataUrl.replace(/^data:image\/png;base64,/, '');
     const sbsB64 = res.sbsDataUrl.replace(/^data:image\/png;base64,/, '');
     fs.writeFileSync(outDiffPath, Buffer.from(diffB64, 'base64'));
     fs.writeFileSync(outSideBySidePath, Buffer.from(sbsB64, 'base64'));
-    return {
-      widthA: res.widthA,
-      heightA: res.heightA,
-      widthB: res.widthB,
-      heightB: res.heightB,
-      diffPercent: res.diffPercent,
-      meanAbsError: res.meanAbsError,
-    };
+    return results;
   } finally {
     await browser.close();
     await server.close();

@@ -89,6 +89,15 @@ export async function inspectWebsite(target, ctx, opts = {}) {
       if (mobileOverflow) {
         issues.push('Horizontal overflow detected on mobile viewport (390px)');
       }
+
+      // Report only what the desktop audit did not already flag.
+      const seen = new Set((auditFindings || []).map((f) => `${f.kind} ${f.selector}`));
+      const mobileFindings = await browser.evaluate(VISUAL_AUDIT_SCRIPT).catch(() => []);
+      for (const f of mobileFindings || []) {
+        if (!seen.has(`${f.kind} ${f.selector}`)) {
+          issues.push(`[mobile] [${f.kind}] ${f.selector}: ${f.detail}`);
+        }
+      }
       await browser.setViewport(width, height, 1, false);
     }
 

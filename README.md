@@ -44,7 +44,7 @@ flowchart LR
 1. **Detect & render** — Auto-detects the modality from URLs, extensions, `package.json`, `project.godot`, or HTML markers and launches Chrome CDP, Godot `--write-movie`, macOS `AVFoundation`, `PDFKit`, or the built-in WebGL2 3D viewer.
 2. **Wait for stability & probe** — Websites wait for DOM stability before capture; `--click-all` clicks every visible button/tab (reloading back to the first screen if a click navigates away) and maps each button to its resulting capture.
 3. **Audit & pack** — Runs DOM/pixel checks and stitches captures into a single `overview.png` (or paginated 5×5 sheets for long `--every` video/game runs).
-4. **Verify fixes** — `--compare-last` generates `diff.png`, `side_by_side.png`, and `diffPercent` so the agent knows whether its change actually fixed the pixels.
+4. **Verify fixes** — `--compare-last` compares every capture with the same target's previous run and generates `diff.png`, `side_by_side.png` (most-changed capture), `diffPercent`, and per-capture `diffs` so the agent knows whether its change actually fixed the pixels.
 
 ---
 
@@ -179,14 +179,18 @@ With `--brief --json`, Opensight prints a compact JSON object designed for AI ag
   ],
   "issues": ["[low-contrast] p.hint: Contrast 2.1:1 (< 4.5:1)"],
   "diffPercent": 1.42,
-  "skipVision": false,
+  "diffs": { "desktop_viewport": 0, "desktop_full": 1.42, "mobile_viewport": 0.3 },
+  "comparedTo": "/path/to/previous/run",
   "summary": "Captured 4 previews; 1 issue(s) detected."
 }
 ```
 
 - `overviewPages` is included only when >25 captures span multiple 5×5 sheets.
 - `buttonResults` is included when `--click-all` runs.
-- `diffPercent` and `skipVision` (`true` when `diffPercent === 0` and `issues` is empty) are included with `--compare` / `--compare-last`.
+- `diffPercent` (largest change across compared captures) and `diffs` (per capture; `null` when a capture exists in only one run or could not be compared) are included with `--compare-last`. `--compare <image>` compares the primary capture only.
+- `comparedTo` is the previous run of the same target; `noBaseline: true` appears instead when `--compare-last` has nothing to compare with.
+- `skipVision: true` appears only when every capture was compared and unchanged and `issues` is empty.
+- Issues prefixed `[mobile]` were found only at the mobile viewport.
 - **Exit codes:** `0` when the inspection completes (even if `status` is `"warn"` with `issues`), `1` on invalid arguments or fatal runtime/tool errors (e.g., missing Chrome).
 
 ---
